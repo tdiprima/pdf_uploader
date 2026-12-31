@@ -19,6 +19,7 @@ from urllib.parse import urljoin, urlparse
 import requests
 
 from config import UploaderConfig
+from pdf_files import LocalFileError
 from reconcile import RemoteFile
 
 logger = logging.getLogger(__name__)
@@ -32,6 +33,28 @@ RETRY_HINT = "Drupal may still have stored the file; rerunning skips files alrea
 
 class DrupalApiError(Exception):
     """Raised when a Drupal JSON:API request fails or returns an unexpected shape."""
+
+
+class _UploadStream:
+    """File wrapper whose read failures raise LocalFileError.
+
+    requests turns any OSError raised while sending, including one from reading
+    the file, into its own ConnectionError, which hides the local cause.
+    """
+
+    def __init__(self, file_handle: BinaryIO, filename: str) -> None:
+        self._file_handle = file_handle
+        self._filename = filename
+
+    def read(self, size: int = -1) -> bytes:
+        try:
+            return self._file_handle.read(size)
+        except OSError as error:
+            raise LocalFileError(f"Could not read {self._filename} while uploading: {error}") from error
+
+    def __getattr__(self, name: str) -> Any:
+        # requests also needs fileno, mode, tell, seek and __iter__ to stream with a Content-Length.
+        return getattr(self._file_handle, name)
 
 
 def is_canonical_uuid(value: Any) -> bool:
@@ -206,19 +229,23 @@ def fetch_attached_files(session: requests.Session, config: UploaderConfig, node
 def upload_pdf(
     session: requests.Session, config: UploaderConfig, node_uuid: str, filename: str, file_handle: BinaryIO
 ) -> RemoteFile:
-    """Upload one PDF into the node's file field. Returns the name and URL Drupal assigned."""
+    """Upload one PDF into the node's file field. Returns the name and URL Drupal assigned.
+
+    Raises LocalFileError if the file cannot be read, DrupalApiError for any other failure.
+    """
     headers = {
         "Content-Type": "application/octet-stream",
         "Content-Disposition": f'file; filename="{filename}"',
     }
     try:
         response = session.post(
-            _field_url(config, node_uuid), data=file_handle, headers=headers, timeout=config.timeout_seconds
+            _field_url(config, node_uuid),
+            data=_UploadStream(file_handle, filename),
+            headers=headers,
+            timeout=config.timeout_seconds,
         )
-    except requests.RequestException as error:
+    except OSError as error:  # Includes requests.RequestException; file read errors are LocalFileError.
         raise DrupalApiError(f"Upload request failed for {filename}: {error}. {RETRY_HINT}") from error
-    except OSError as error:
-        raise DrupalApiError(f"Could not read {filename} while uploading: {error}") from error
     if response.status_code >= HTTP_SERVER_ERROR:
         raise DrupalApiError(f"Upload failed for {filename}: {_summarize_error(response)}. {RETRY_HINT}")
     if response.status_code not in (HTTP_OK, HTTP_CREATED):

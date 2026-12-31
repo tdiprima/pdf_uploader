@@ -1,5 +1,7 @@
 import io
 import json
+import socket
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -15,6 +17,7 @@ from drupal_jsonapi import (
     fetch_node_uuid,
     upload_pdf,
 )
+from pdf_files import LocalFileError
 
 NODE_UUID = "0b7f2c8e-5d1a-4c3b-9e6f-1a2b3c4d5e6f"
 UNUSABLE_FILE_URLS = ["", " \t", "https://[bad/a.pdf"]
@@ -194,11 +197,35 @@ class UploadPdfTest(unittest.TestCase):
         with self.assertRaisesRegex(DrupalApiError, "rejected.*field full"):
             self.upload_with(self.session_returning(make_response(422, body)))
 
-    def test_local_read_error_becomes_drupal_api_error(self):
+    def test_local_read_error_survives_real_requests_stack(self):
+        class UnreadableFile(io.BytesIO):
+            def read(self, size=-1):
+                raise PermissionError("denied")
+
+        # The listener's backlog accepts the connection, so requests gets as far as reading the body.
+        with socket.create_server(("127.0.0.1", 0)) as listener, requests.Session() as session:
+            session.trust_env = False
+            config = make_config(f"http://127.0.0.1:{listener.getsockname()[1]}")
+            with self.assertRaisesRegex(LocalFileError, "a.pdf.*denied"):
+                upload_pdf(session, config, NODE_UUID, "a.pdf", UnreadableFile(b"%PDF-1"))
+
+    def test_transport_os_error_is_drupal_api_error(self):
         session = mock.Mock(spec=requests.Session)
-        session.post.side_effect = PermissionError("denied")
+        session.post.side_effect = OSError("no CA bundle")
         with self.assertRaises(DrupalApiError):
             self.upload_with(session)
+
+    def test_real_file_is_streamed_with_content_length(self):
+        session = self.session_returning(make_response(201, json_bytes({"data": file_resource()})))
+        with tempfile.TemporaryFile() as file_handle:
+            file_handle.write(b"%PDF-1")
+            file_handle.seek(0)
+            upload_pdf(session, make_config(), NODE_UUID, "a.pdf", file_handle)
+            stream = session.post.call_args.kwargs["data"]
+            prepared = requests.Request("POST", "https://example.com", data=stream).prepare()
+            self.assertEqual(prepared.headers["Content-Length"], "6")
+            self.assertNotIn("Transfer-Encoding", prepared.headers)
+            self.assertEqual(prepared.body.read(), b"%PDF-1")
 
     def test_unusable_file_urls(self):
         for url in UNUSABLE_FILE_URLS:

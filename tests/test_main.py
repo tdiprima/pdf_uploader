@@ -3,11 +3,14 @@ import io
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import contextmanager, redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+import requests
+
 import main
+from pdf_files import OpenPdf
 from reconcile import RemoteFile
 
 VALID_PDF_BYTES = b"%PDF-1.7\n"
@@ -47,6 +50,35 @@ class MainExitCodeTest(unittest.TestCase):
     def test_bad_pdf_is_invalid_input(self):
         (self.root / "fake.pdf").write_bytes(b"nope")
         self.assertEqual(self.run_main(self.env), main.EXIT_INVALID_INPUT)
+
+    def test_malformed_base_url_is_config_error(self):
+        self.assertEqual(self.run_main({**self.env, "DRUPAL_BASE_URL": "https://[bad"}), main.EXIT_CONFIG_ERROR)
+
+    def run_upload(self, post, file_handle) -> int:
+        (self.root / "a.pdf").write_bytes(VALID_PDF_BYTES)
+
+        @contextmanager
+        def open_pdf(path):
+            yield OpenPdf(name=path.name, size=len(VALID_PDF_BYTES), file_handle=file_handle)
+
+        session = mock.MagicMock()
+        session.__enter__.return_value = session
+        session.post.side_effect = post
+        with mock.patch.object(main, "build_session", return_value=session), \
+                mock.patch.object(main, "fetch_node_uuid", return_value="uuid"), \
+                mock.patch.object(main, "fetch_attached_files", return_value=[]), \
+                mock.patch.object(main, "open_validated_pdf", open_pdf):
+            return self.run_main(self.env, dry_run=False)
+
+    def test_read_failure_during_upload_is_local_file_error(self):
+        file_handle = mock.Mock()
+        file_handle.read.side_effect = PermissionError("denied")
+        exit_code = self.run_upload(lambda url, data, **kwargs: data.read(), file_handle)
+        self.assertEqual(exit_code, main.EXIT_LOCAL_FILE_ERROR)
+
+    def test_transport_failure_during_upload_is_upload_error(self):
+        exit_code = self.run_upload(requests.ConnectionError("down"), io.BytesIO(VALID_PDF_BYTES))
+        self.assertEqual(exit_code, main.EXIT_UPLOAD_ERROR)
 
     def test_dry_run_prints_each_selected_filename(self):
         (self.root / "a.pdf").write_bytes(VALID_PDF_BYTES)

@@ -40,9 +40,24 @@ def _require_env(name: str, *, preserve_whitespace: bool = False) -> str:
     return raw_value if preserve_whitespace else raw_value.strip()
 
 
+def _require_credential(name: str, *, preserve_whitespace: bool = False) -> str:
+    """Read a Basic Auth credential, which requests can only encode as Latin-1."""
+    value = _require_env(name, preserve_whitespace=preserve_whitespace)
+    try:
+        value.encode("latin-1")
+    except UnicodeEncodeError:
+        # "from None": the original error carries the credential.
+        raise ConfigError(f"{name} contains characters that Basic Auth cannot send (Latin-1 only)") from None
+    return value
+
+
 def _parse_base_url(raw_url: str) -> str:
-    parsed = urlparse(raw_url)
-    if parsed.scheme != "https" or not parsed.netloc:
+    try:
+        parsed = urlparse(raw_url)
+        parsed.port  # Raises ValueError when the port is not a number from 0 to 65535.
+    except ValueError as error:
+        raise ConfigError(f"DRUPAL_BASE_URL is not a valid URL ({error}): {raw_url!r}") from error
+    if parsed.scheme != "https" or not parsed.hostname:
         raise ConfigError(f"DRUPAL_BASE_URL must be an https:// URL, got: {raw_url!r}")
     if parsed.params or parsed.query or parsed.fragment:
         raise ConfigError(f"DRUPAL_BASE_URL must not contain parameters, a query, or a fragment: {raw_url!r}")
@@ -84,8 +99,8 @@ def load_config() -> UploaderConfig:
 
     config = UploaderConfig(
         base_url=_parse_base_url(_require_env("DRUPAL_BASE_URL")),
-        username=_require_env("DRUPAL_USER"),
-        password=_require_env("DRUPAL_PASSWORD", preserve_whitespace=True),
+        username=_require_credential("DRUPAL_USER"),
+        password=_require_credential("DRUPAL_PASSWORD", preserve_whitespace=True),
         node_type=_parse_machine_name("DRUPAL_NODE_TYPE", _require_env("DRUPAL_NODE_TYPE")),
         node_id=_parse_positive_int("DRUPAL_NODE_ID", _require_env("DRUPAL_NODE_ID")),
         field_name=_parse_machine_name("DRUPAL_FILE_FIELD", _require_env("DRUPAL_FILE_FIELD")),

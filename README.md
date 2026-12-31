@@ -48,7 +48,7 @@ pip install -r requirements.txt
 |---|---|---|
 | `DRUPAL_BASE_URL` | yes | Site root, e.g. `https://example.com` (must be HTTPS) |
 | `DRUPAL_USER` | yes | Drupal account that can edit the target node |
-| `DRUPAL_PASSWORD` | yes | Password for that account |
+| `DRUPAL_PASSWORD` | yes | Password for that account (it and the username may use Latin-1 characters only) |
 | `DRUPAL_NODE_TYPE` | yes | Content type machine name, e.g. `pdf_library` |
 | `DRUPAL_NODE_ID` | yes | nid of the node that holds the uploaded files |
 | `DRUPAL_FILE_FIELD` | yes | File field machine name, e.g. `field_pdf` |
