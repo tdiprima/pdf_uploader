@@ -107,7 +107,7 @@ def find_pdf_files(local_dir: Path) -> list[Path]:
         if not candidate.is_file():
             continue
         if not is_safe_filename(candidate.name):
-            logger.debug("skipping non-pdf", extra={"event": "skip_file", "name": candidate.name})
+            logger.debug("skipping non-pdf", extra={"event": "skip_file", "file": candidate.name})
             continue
         with open_validated_pdf(candidate):
             pdf_files.append(candidate)

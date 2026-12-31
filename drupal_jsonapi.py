@@ -106,7 +106,14 @@ def _parse_remote_file(resource: Any, config: UploaderConfig, action: str) -> Re
         raise DrupalApiError(f"{action}: unexpected file resource shape, missing {error}") from error
     if not isinstance(filename, str) or not isinstance(size, int) or not isinstance(file_url, str):
         raise DrupalApiError(f"{action}: file resource has wrongly typed filename, filesize or uri.url")
-    return RemoteFile(filename=filename, size=size, url=build_file_url(config.base_url, file_url))
+    # A blank URL would resolve to the site root and look like a valid link.
+    if not file_url.strip():
+        raise DrupalApiError(f"{action}: file resource has a blank uri.url")
+    try:
+        resolved_url = build_file_url(config.base_url, file_url)
+    except ValueError as error:
+        raise DrupalApiError(f"{action}: file resource has an invalid uri.url: {error}") from error
+    return RemoteFile(filename=filename, size=size, url=resolved_url)
 
 
 def _field_url(config: UploaderConfig, node_uuid: str) -> str:

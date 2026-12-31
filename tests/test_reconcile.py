@@ -1,6 +1,6 @@
 import unittest
 
-from reconcile import RemoteFile, find_existing_upload, is_same_or_renamed
+from reconcile import RemoteFile, is_same_or_renamed, match_existing_uploads
 
 
 def remote(filename: str, size: int = 100) -> RemoteFile:
@@ -27,25 +27,28 @@ class IsSameOrRenamedTest(unittest.TestCase):
         self.assertFalse(is_same_or_renamed("report", "report"))
 
 
-class FindExistingUploadTest(unittest.TestCase):
+class MatchExistingUploadsTest(unittest.TestCase):
     def test_no_remote_files(self):
-        self.assertIsNone(find_existing_upload("a.pdf", 100, []))
+        self.assertEqual(match_existing_uploads([("a.pdf", 100)], []), {})
 
     def test_matches_name_and_size(self):
         match = remote("a_0.pdf", 100)
-        self.assertIs(find_existing_upload("a.pdf", 100, [remote("b.pdf"), match]), match)
+        self.assertEqual(match_existing_uploads([("a.pdf", 100)], [remote("b.pdf"), match]), {"a.pdf": match})
 
     def test_size_mismatch_is_not_a_match(self):
-        self.assertIsNone(find_existing_upload("a.pdf", 100, [remote("a.pdf", 101), remote("a_0.pdf", 0)]))
+        self.assertEqual(match_existing_uploads([("a.pdf", 100)], [remote("a.pdf", 101), remote("a_0.pdf", 0)]), {})
 
     def test_exact_name_has_priority_over_collision_match(self):
         exact = remote("a.pdf")
-        renamed = remote("a_0.pdf")
-        self.assertIs(find_existing_upload("a.pdf", 100, [renamed, exact]), exact)
+        self.assertEqual(match_existing_uploads([("a.pdf", 100)], [remote("a_0.pdf"), exact]), {"a.pdf": exact})
 
-    def test_does_not_claim_name_reserved_by_another_local_file(self):
-        renamed = remote("a_0.pdf")
-        self.assertIsNone(find_existing_upload("a.pdf", 100, [renamed], reserved_names={"a_0.pdf"}))
+    def test_exact_match_of_later_local_file_wins_over_rename(self):
+        renamed = remote("A_0.pdf")
+        self.assertEqual(match_existing_uploads([("a.pdf", 100), ("a_0.pdf", 100)], [renamed]), {"a_0.pdf": renamed})
+
+    def test_local_name_of_other_size_does_not_block_rename_match(self):
+        renamed = remote("x_0.pdf", 10)
+        self.assertEqual(match_existing_uploads([("x.pdf", 10), ("x_0.pdf", 20)], [renamed]), {"x.pdf": renamed})
 
 
 if __name__ == "__main__":

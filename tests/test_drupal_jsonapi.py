@@ -17,6 +17,7 @@ from drupal_jsonapi import (
 )
 
 NODE_UUID = "0b7f2c8e-5d1a-4c3b-9e6f-1a2b3c4d5e6f"
+UNUSABLE_FILE_URLS = ["", " \t", "https://[bad/a.pdf"]
 
 
 def make_config(base_url: str = "https://example.com") -> UploaderConfig:
@@ -119,6 +120,11 @@ class FetchAttachedFilesTest(unittest.TestCase):
             with self.subTest(resource=resource), self.assertRaises(DrupalApiError):
                 self.fetch_with(json_bytes({"data": [resource]}))
 
+    def test_unusable_file_urls(self):
+        for url in UNUSABLE_FILE_URLS:
+            with self.subTest(url=url), self.assertRaisesRegex(DrupalApiError, "uri.url"):
+                self.fetch_with(json_bytes({"data": [file_resource(url=url)]}))
+
     def test_follows_all_pagination_links(self):
         session = mock.Mock(spec=requests.Session)
         first_url = "https://example.com/jsonapi/node/page/" + NODE_UUID + "/field_pdf"
@@ -193,6 +199,12 @@ class UploadPdfTest(unittest.TestCase):
         session.post.side_effect = PermissionError("denied")
         with self.assertRaises(DrupalApiError):
             self.upload_with(session)
+
+    def test_unusable_file_urls(self):
+        for url in UNUSABLE_FILE_URLS:
+            body = json_bytes({"data": file_resource(url=url)})
+            with self.subTest(url=url), self.assertRaisesRegex(DrupalApiError, "uri.url"):
+                self.upload_with(self.session_returning(make_response(201, body)))
 
     def test_malformed_success_bodies(self):
         for body in [b"<html>ok</html>", b"[]", json_bytes({"data": None}), json_bytes({"data": []})]:

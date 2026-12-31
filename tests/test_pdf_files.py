@@ -58,6 +58,13 @@ class FindPdfFilesTest(PdfDirectoryTestCase):
         (self.root / "sub.pdf").mkdir()
         self.assertEqual([path.name for path in find_pdf_files(self.root)], ["a.pdf", "b.pdf"])
 
+    def test_debug_logging_of_skipped_files(self):
+        self.write("a.pdf")
+        self.write("notes.txt", b"hello")
+        with self.assertLogs("pdf_files", "DEBUG") as logs:
+            self.assertEqual([path.name for path in find_pdf_files(self.root)], ["a.pdf"])
+        self.assertEqual([record.file for record in logs.records], ["notes.txt"])
+
     def test_rejects_empty_pdf(self):
         self.write("empty.pdf", b"")
         with self.assertRaises(InvalidPdfError):

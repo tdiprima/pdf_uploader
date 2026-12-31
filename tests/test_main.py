@@ -67,21 +67,22 @@ class UploadOneTest(unittest.TestCase):
         self.directory.cleanup()
 
     def test_skips_file_already_attached_under_renamed_name(self):
-        attached = [RemoteFile("a_0.pdf", len(VALID_PDF_BYTES), "https://example.com/a_0.pdf")]
+        existing = RemoteFile("a_0.pdf", len(VALID_PDF_BYTES), "https://example.com/a_0.pdf")
         output = io.StringIO()
         with mock.patch.object(main, "upload_pdf") as upload_pdf, redirect_stdout(output):
-            was_uploaded = main.upload_one(mock.Mock(), mock.Mock(), "uuid", self.pdf_path, attached)
+            was_uploaded = main.upload_one(mock.Mock(), mock.Mock(), "uuid", self.pdf_path, existing)
         self.assertFalse(was_uploaded)
         upload_pdf.assert_not_called()
         self.assertEqual(output.getvalue(), "a.pdf -> https://example.com/a_0.pdf\n")
 
-    def test_uploads_without_adding_new_file_to_reconciliation_pool(self):
-        attached: list[RemoteFile] = []
+    def test_uploads_when_unmatched_or_size_changed_since_matching(self):
         uploaded = RemoteFile("a.pdf", len(VALID_PDF_BYTES), "https://example.com/a.pdf")
-        with mock.patch.object(main, "upload_pdf", return_value=uploaded), redirect_stdout(io.StringIO()):
-            was_uploaded = main.upload_one(mock.Mock(), mock.Mock(), "uuid", self.pdf_path, attached)
-        self.assertTrue(was_uploaded)
-        self.assertEqual(attached, [])
+        stale = RemoteFile("a.pdf", len(VALID_PDF_BYTES) + 1, "https://example.com/old.pdf")
+        for existing in [None, stale]:
+            with self.subTest(existing=existing), redirect_stdout(io.StringIO()), \
+                    mock.patch.object(main, "upload_pdf", return_value=uploaded) as upload_pdf:
+                self.assertTrue(main.upload_one(mock.Mock(), mock.Mock(), "uuid", self.pdf_path, existing))
+                upload_pdf.assert_called_once()
 
 
 class UploadAllReconciliationTest(unittest.TestCase):

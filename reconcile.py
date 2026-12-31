@@ -8,7 +8,7 @@ plus byte size lets a rerun skip what is already there.
 
 import re
 from dataclasses import dataclass
-from typing import Collection, Iterable
+from typing import Iterable
 
 
 @dataclass(frozen=True)
@@ -28,24 +28,28 @@ def is_same_or_renamed(local_name: str, remote_name: str) -> bool:
     return re.fullmatch(pattern, remote_name, flags=re.IGNORECASE | re.ASCII) is not None
 
 
-def find_existing_upload(
-    local_name: str,
-    local_size: int,
-    remote_files: Iterable[RemoteFile],
-    reserved_names: Collection[str] = (),
-) -> RemoteFile | None:
-    """Return one matching remote file, preferring exact names and preserving other local names."""
-    candidates = [remote_file for remote_file in remote_files if remote_file.size == local_size]
-    local_key = local_name.casefold()
-    for remote_file in candidates:
-        if remote_file.filename.casefold() == local_key:
-            return remote_file
+def _is_same_name(local_name: str, remote_name: str) -> bool:
+    return local_name.casefold() == remote_name.casefold()
 
-    protected_keys = {name.casefold() for name in reserved_names} - {local_key}
-    for remote_file in candidates:
-        if (
-            remote_file.filename.casefold() not in protected_keys
-            and is_same_or_renamed(local_name, remote_file.filename)
-        ):
-            return remote_file
-    return None
+
+def match_existing_uploads(
+    local_files: Iterable[tuple[str, int]], remote_files: Iterable[RemoteFile]
+) -> dict[str, RemoteFile]:
+    """Map local names to attached files of equal size, using each attachment at most once.
+
+    Exact names are assigned for every local file before any collision rename,
+    so x.pdf cannot claim the x_0.pdf that belongs to a local x_0.pdf.
+    """
+    local_files = list(local_files)
+    unused = list(remote_files)
+    matches: dict[str, RemoteFile] = {}
+    for is_name_match in (_is_same_name, is_same_or_renamed):
+        for name, size in local_files:
+            if name in matches:
+                continue
+            for remote_file in unused:
+                if remote_file.size == size and is_name_match(name, remote_file.filename):
+                    matches[name] = remote_file
+                    unused.remove(remote_file)
+                    break
+    return matches

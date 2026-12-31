@@ -43,7 +43,7 @@ from config import DEFAULT_LOG_LEVEL, ConfigError, UploaderConfig, load_config, 
 from drupal_jsonapi import DrupalApiError, build_session, fetch_attached_files, fetch_node_uuid, upload_pdf
 from env_file import load_env_file
 from pdf_files import InvalidPdfError, LocalFileError, find_pdf_files, open_validated_pdf
-from reconcile import RemoteFile, find_existing_upload
+from reconcile import RemoteFile, match_existing_uploads
 
 EXIT_OK = 0
 EXIT_CONFIG_ERROR = 2
@@ -91,14 +91,12 @@ def upload_one(
     config: UploaderConfig,
     node_uuid: str,
     pdf_path: Path,
-    attached: list[RemoteFile],
-    reserved_names: set[str] | None = None,
+    existing: RemoteFile | None,
 ) -> bool:
-    """Upload one PDF unless it is already attached. Returns True if it was uploaded."""
+    """Upload one PDF unless existing already holds it. Returns True if it was uploaded."""
     with open_validated_pdf(pdf_path) as pdf:
-        existing = find_existing_upload(pdf.name, pdf.size, attached, reserved_names or set())
-        if existing is not None:
-            attached.remove(existing)
+        # The file may have changed since it was matched, so compare sizes again.
+        if existing is not None and existing.size == pdf.size:
             logger.info("already attached, skipping", extra={"event": "upload_skipped", "file": pdf.name,
                                                              "remote_name": existing.filename, "url": existing.url})
             print(f"{pdf.name} -> {existing.url}")
@@ -108,14 +106,19 @@ def upload_one(
     return True
 
 
+def read_name_and_size(pdf_path: Path) -> tuple[str, int]:
+    with open_validated_pdf(pdf_path) as pdf:
+        return pdf.name, pdf.size
+
+
 def upload_all(config: UploaderConfig, pdf_files: list[Path]) -> int:
     """Upload every PDF not already on the node. Returns how many were uploaded."""
     with build_session(config) as session:
         node_uuid = fetch_node_uuid(session, config)
         attached = fetch_attached_files(session, config, node_uuid)
-        reserved_names = {path.name for path in pdf_files}
+        matches = match_existing_uploads([read_name_and_size(path) for path in pdf_files], attached)
         return sum(
-            upload_one(session, config, node_uuid, pdf_path, attached, reserved_names) for pdf_path in pdf_files
+            upload_one(session, config, node_uuid, path, matches.get(path.name)) for path in pdf_files
         )
 
 
