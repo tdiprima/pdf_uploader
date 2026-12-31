@@ -76,9 +76,12 @@ class FindPdfFilesTest(PdfDirectoryTestCase):
             find_pdf_files(self.root)
 
     def test_rejects_unsupported_name(self):
-        self.write("报告.pdf")
-        with self.assertRaises(InvalidPdfError):
-            find_pdf_files(self.root)
+        for name in ["报告.pdf", "a\\b.pdf"]:
+            with self.subTest(name=name):
+                path = self.write(name)
+                with self.assertRaisesRegex(InvalidPdfError, "Unsupported filename"):
+                    find_pdf_files(self.root)
+                path.unlink()
 
     def test_missing_directory_is_local_file_error(self):
         with self.assertRaises(LocalFileError):

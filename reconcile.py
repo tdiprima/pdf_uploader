@@ -7,8 +7,11 @@ plus byte size lets a rerun skip what is already there.
 """
 
 import re
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from typing import Iterable
+
+COLLISION_RENAME_PATTERN = re.compile(r"(.+)_[0-9]+(\.[^.]+)")
 
 
 @dataclass(frozen=True)
@@ -18,18 +21,22 @@ class RemoteFile:
     url: str
 
 
-def is_same_or_renamed(local_name: str, remote_name: str) -> bool:
-    """True when remote_name is local_name or Drupal's collision rename of it (x.pdf -> x_0.pdf)."""
-    stem, dot, suffix = local_name.rpartition(".")
-    if not dot:
-        return False
-    pattern = re.escape(stem) + r"(?:_\d+)?" + re.escape(dot + suffix)
-    # ASCII-only case folding: Drupal may lowercase names, but nothing more exotic.
-    return re.fullmatch(pattern, remote_name, flags=re.IGNORECASE | re.ASCII) is not None
+def original_name(remote_name: str) -> str | None:
+    """Undo Drupal's collision rename (x_0.pdf -> x.pdf). None when the name has no such suffix."""
+    match = COLLISION_RENAME_PATTERN.fullmatch(remote_name)
+    return match[1] + match[2] if match else None
 
 
-def _is_same_name(local_name: str, remote_name: str) -> bool:
-    return local_name.casefold() == remote_name.casefold()
+def _take_matches(
+    local_files: Iterable[tuple[str, int]], index: dict[tuple[str, int], deque[RemoteFile]]
+) -> dict[str, RemoteFile]:
+    """Match local files against index, removing each attachment as it is used."""
+    matches: dict[str, RemoteFile] = {}
+    for name, size in local_files:
+        bucket = index.get((name.casefold(), size))
+        if bucket:
+            matches[name] = bucket.popleft()
+    return matches
 
 
 def match_existing_uploads(
@@ -41,15 +48,16 @@ def match_existing_uploads(
     so x.pdf cannot claim the x_0.pdf that belongs to a local x_0.pdf.
     """
     local_files = list(local_files)
-    unused = list(remote_files)
-    matches: dict[str, RemoteFile] = {}
-    for is_name_match in (_is_same_name, is_same_or_renamed):
-        for name, size in local_files:
-            if name in matches:
-                continue
-            for remote_file in unused:
-                if remote_file.size == size and is_name_match(name, remote_file.filename):
-                    matches[name] = remote_file
-                    unused.remove(remote_file)
-                    break
-    return matches
+    by_name: dict[tuple[str, int], deque[RemoteFile]] = defaultdict(deque)
+    for remote_file in remote_files:
+        by_name[remote_file.filename.casefold(), remote_file.size].append(remote_file)
+    matches = _take_matches(local_files, by_name)
+
+    by_original_name: dict[tuple[str, int], deque[RemoteFile]] = defaultdict(deque)
+    for bucket in by_name.values():
+        for remote_file in bucket:
+            name = original_name(remote_file.filename)
+            if name is not None:
+                by_original_name[name.casefold(), remote_file.size].append(remote_file)
+    unmatched = [(name, size) for name, size in local_files if name not in matches]
+    return matches | _take_matches(unmatched, by_original_name)

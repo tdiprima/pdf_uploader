@@ -1,30 +1,24 @@
 import unittest
 
-from reconcile import RemoteFile, is_same_or_renamed, match_existing_uploads
+from reconcile import RemoteFile, match_existing_uploads, original_name
 
 
 def remote(filename: str, size: int = 100) -> RemoteFile:
     return RemoteFile(filename=filename, size=size, url=f"https://example.com/{filename}")
 
 
-class IsSameOrRenamedTest(unittest.TestCase):
-    def test_matches_exact_and_collision_renames(self):
-        for remote_name in ["report.pdf", "report_0.pdf", "report_12.pdf", "REPORT.pdf", "report.PDF"]:
+class OriginalNameTest(unittest.TestCase):
+    def test_strips_one_collision_suffix(self):
+        for remote_name, expected in [("report_0.pdf", "report.pdf"), ("report_12.PDF", "report.PDF"),
+                                      ("a.b_1.pdf", "a.b.pdf"), ("report_0_1.pdf", "report_0.pdf")]:
             with self.subTest(remote_name=remote_name):
-                self.assertTrue(is_same_or_renamed("report.pdf", remote_name))
+                self.assertEqual(original_name(remote_name), expected)
 
-    def test_rejects_other_names(self):
-        for remote_name in ["", "report_.pdf", "report_a.pdf", "report_0_0.pdf", "report2.pdf",
-                            "other.pdf", "xreport.pdf", "report.pdf.exe", "report_٣.pdf"]:
+    def test_other_names_have_no_original(self):
+        for remote_name in ["", "report.pdf", "report_.pdf", "report_a.pdf", "report2.pdf", "report_0",
+                            "report_0.pdf.exe", "_0.pdf", "report_٣.pdf"]:
             with self.subTest(remote_name=remote_name):
-                self.assertFalse(is_same_or_renamed("report.pdf", remote_name))
-
-    def test_regex_characters_in_local_name_are_literal(self):
-        self.assertFalse(is_same_or_renamed("a.b.pdf", "aXb.pdf"))
-        self.assertTrue(is_same_or_renamed("a.b.pdf", "a.b_1.pdf"))
-
-    def test_name_without_extension(self):
-        self.assertFalse(is_same_or_renamed("report", "report"))
+                self.assertIsNone(original_name(remote_name))
 
 
 class MatchExistingUploadsTest(unittest.TestCase):
@@ -49,6 +43,17 @@ class MatchExistingUploadsTest(unittest.TestCase):
     def test_local_name_of_other_size_does_not_block_rename_match(self):
         renamed = remote("x_0.pdf", 10)
         self.assertEqual(match_existing_uploads([("x.pdf", 10), ("x_0.pdf", 20)], [renamed]), {"x.pdf": renamed})
+
+    def test_names_match_case_insensitively(self):
+        for remote_name in ["REPORT.pdf", "Report_0.PDF"]:
+            with self.subTest(remote_name=remote_name):
+                match = remote(remote_name)
+                self.assertEqual(match_existing_uploads([("report.pdf", 100)], [match]), {"report.pdf": match})
+
+    def test_each_attachment_is_used_once(self):
+        first, second = remote("x_0.pdf"), remote("x_0.pdf")
+        self.assertEqual(match_existing_uploads([("X.pdf", 100), ("x.pdf", 100), ("x_0.pdf", 100)], [first, second]),
+                         {"x_0.pdf": first, "X.pdf": second})
 
 
 if __name__ == "__main__":

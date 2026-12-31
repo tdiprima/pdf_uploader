@@ -35,13 +35,9 @@ class OpenPdf:
     file_handle: BinaryIO
 
 
-def is_safe_filename(name: str) -> bool:
-    """Reject names that could escape the target directory or hide as dotfiles."""
-    if not name or name.startswith("."):
-        return False
-    if "/" in name or "\\" in name or "\x00" in name:
-        return False
-    return name.lower().endswith(PDF_SUFFIX)
+def is_visible_pdf_name(name: str) -> bool:
+    """True for non-hidden names ending in .pdf. Unsupported characters are rejected later, not skipped."""
+    return not name.startswith(".") and name.lower().endswith(PDF_SUFFIX)
 
 
 def is_supported_filename(name: str) -> bool:
@@ -106,7 +102,7 @@ def find_pdf_files(local_dir: Path) -> list[Path]:
     for candidate in _list_directory(local_dir):
         if not candidate.is_file():
             continue
-        if not is_safe_filename(candidate.name):
+        if not is_visible_pdf_name(candidate.name):
             logger.debug("skipping non-pdf", extra={"event": "skip_file", "file": candidate.name})
             continue
         with open_validated_pdf(candidate):
