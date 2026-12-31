@@ -111,7 +111,7 @@ def _get_json_object(
     """GET a JSON:API URL and return its decoded body, or raise DrupalApiError."""
     try:
         response = session.get(url, params=params, timeout=config.timeout_seconds)
-    except requests.RequestException as error:
+    except OSError as error:  # RequestException, or a plain OSError for a bad CA bundle path.
         raise DrupalApiError(f"{action} request failed: {error}") from error
     if response.status_code != HTTP_OK:
         raise DrupalApiError(f"{action} failed: {_summarize_error(response)}")
@@ -204,24 +204,26 @@ def fetch_attached_files(session: requests.Session, config: UploaderConfig, node
         next_link = links.get("next")
         if next_link is None:
             url = None
-        elif isinstance(next_link, str):
-            url = urljoin(url, next_link)
-        elif isinstance(next_link, dict) and isinstance(next_link.get("href"), str):
-            url = urljoin(url, next_link["href"])
+            continue
+        href = next_link.get("href") if isinstance(next_link, dict) else next_link
+        if isinstance(href, str):
+            try:
+                url = urljoin(url, href)
+                next_endpoint = urlparse(url)
+            except ValueError as error:
+                raise DrupalApiError(f"{action}: pagination link is not a valid URL: {error}") from error
         else:
             raise DrupalApiError(f"{action}: response has wrongly typed 'links.next'")
-        if url is not None:
-            next_endpoint = urlparse(url)
-            if (
-                next_endpoint.scheme,
-                next_endpoint.netloc,
-                next_endpoint.path,
-            ) != (
-                expected_endpoint.scheme,
-                expected_endpoint.netloc,
-                expected_endpoint.path,
-            ):
-                raise DrupalApiError(f"{action}: pagination link points outside the file-field endpoint")
+        if (
+            next_endpoint.scheme,
+            next_endpoint.netloc,
+            next_endpoint.path,
+        ) != (
+            expected_endpoint.scheme,
+            expected_endpoint.netloc,
+            expected_endpoint.path,
+        ):
+            raise DrupalApiError(f"{action}: pagination link points outside the file-field endpoint")
 
     return files
 

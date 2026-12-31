@@ -95,6 +95,13 @@ class FetchNodeUuidTest(unittest.TestCase):
         with self.assertRaises(DrupalApiError):
             fetch_node_uuid(session, make_config())
 
+    def test_missing_ca_bundle(self):
+        with requests.Session() as session:
+            session.trust_env = False
+            session.verify = "/nonexistent/ca.pem"
+            with self.assertRaisesRegex(DrupalApiError, "CA certificate bundle"):
+                fetch_node_uuid(session, make_config("https://127.0.0.1:1"))
+
 
 class FetchAttachedFilesTest(unittest.TestCase):
     def fetch_with(self, body: bytes, base_url: str = "https://example.com"):
@@ -154,6 +161,14 @@ class FetchAttachedFilesTest(unittest.TestCase):
         )
         with self.assertRaisesRegex(DrupalApiError, "pagination cycle"):
             fetch_attached_files(session, make_config(), NODE_UUID)
+
+    def test_rejects_malformed_pagination_links(self):
+        for next_link in ["https://[bad", {"href": "https://[bad"}, {"href": None}, {}, 5]:
+            with self.subTest(next_link=next_link), self.assertRaisesRegex(DrupalApiError, "pagination|links.next"):
+                self.fetch_with(json_bytes({"data": [], "links": {"next": next_link}}))
+
+    def test_null_next_link_ends_pagination(self):
+        self.assertEqual(self.fetch_with(json_bytes({"data": [], "links": {"next": None}})), [])
 
     def test_rejects_pagination_link_outside_field_endpoint(self):
         session = mock.Mock(spec=requests.Session)
