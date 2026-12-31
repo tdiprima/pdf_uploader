@@ -38,8 +38,6 @@ Drupal renamed `annual_report.pdf` to `annual_report_0.pdf` because a file with 
 
 ```bash
 uv sync
-# or
-pip install -r requirements.txt
 ```
 
 **Configure** by copying `.env.example` to `.env` in the directory you run the tool from (or exporting the variables directly) and filling in the values. The tool reads `.env` on startup; a variable already exported in your shell takes precedence over the same one in `.env`. The file format is plain `KEY=value` lines (optional `export ` prefix, optional surrounding quotes, `#` comment lines); values are taken literally, with no variable expansion or inline comments. `.env` is git-ignored — keep it that way, and run `chmod 600 .env` since it holds a password (the tool warns if other users can read it).
